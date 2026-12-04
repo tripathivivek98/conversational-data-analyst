@@ -1,28 +1,67 @@
-import { describe, it, expect, beforeAll } from 'vitest';
-import Database from 'better-sqlite3';
+﻿import { once } from 'node:events';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDatabase } from '../src/db/seed';
-import { validateQuestion, planIntent, executePlannedQuery } from '../src/query/queryPlanner';
+import { createApp } from '../src/index';
+import { executePlannedQuery } from '../src/query/queryPlanner';
 
-describe('Conversational Data Analyst Query Engine', () => {
-  let db: Database.Database;
+describe('Banking analytics API', () => {
+  const db = seedDatabase(':memory:');
+  let server: Server;
+  let askUrl: string;
 
-  beforeAll(() => {
-    db = seedDatabase(':memory:');
+  beforeAll(async () => {
+    server = createApp(db).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    askUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ask`;
   });
 
-  it('rejects empty or off-topic questions', () => {
-    expect(validateQuestion('').valid).toBe(false);
-    expect(validateQuestion('What is the weather in Tokyo?').valid).toBe(false);
-    expect(validateQuestion('Show top 5 customers by transaction value.').valid).toBe(true);
+  afterAll(async () => {
+    if (server?.listening) {
+      server.close();
+      await once(server, 'close');
+    }
+    db.close();
   });
 
-  it('returns top customers ordered by total transaction value', () => {
-    const q = 'Show the top five customers by transaction value.';
-    const intent = planIntent(q);
-    const output = executePlannedQuery(db, intent);
+  function post(body: string) {
+    return fetch(askUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  }
 
-    expect(output.intent).toBe('top_customers_by_transaction_value');
-    expect(output.rows.length).toBeLessThanOrEqual(5);
-    expect(output.rows[0].customer).toBe('Zenith Logistics Pvt Ltd');
+  it.each([
+    ['Show monthly onboarding applications by customer segment.', 'monthly_onboarding_by_segment', { month: '2026-01', retail: 2, sme: 2, total: 4 }],
+    ['Which branches have the highest rejection rate?', 'branch_rejection_rate', { branch: 'Park Street', rejected_count: 3, rejection_rate_pct: 75 }],
+    ['Compare retail and SME onboarding volumes.', 'onboarding_volume_by_segment', { segment: 'Retail', application_count: 8 }],
+    ['Show the top five customers by transaction value.', 'top_customers_by_transaction_value', { customer: 'Zenith Logistics Pvt Ltd', total_transaction_value: 149000 }],
+    ['What is the total transaction volume?', 'total_transaction_volume', { total_transactions: 11, total_value: 407300 }],
+  ])('answers “%s” using the seeded data', async (question, intent, expectedRow) => {
+    const response = await post(JSON.stringify({ question }));
+    expect(response.status).toBe(200);
+    const { result } = await response.json();
+    expect(result.intent).toBe(intent);
+    expect(result.rows[0]).toMatchObject(expectedRow);
+    if (intent === 'top_customers_by_transaction_value') expect(result.rows).toHaveLength(5);
+  });
+
+  it.each([
+    ['{}', 400, 'INVALID_QUESTION'],
+    ['{"question":42}', 400, 'INVALID_QUESTION'],
+    ['{"question":"What is the weather in Tokyo?"}', 400, 'UNSUPPORTED_QUESTION'],
+    ['{"question":"Which customers opened accounts last quarter?"}', 400, 'UNSUPPORTED_QUESTION'],
+    ['{"question":', 400, 'INVALID_JSON'],
+    [JSON.stringify({ question: 'a'.repeat(301) }), 400, 'INVALID_QUESTION'],
+    [JSON.stringify({ question: 'a'.repeat(17000) }), 413, 'BODY_TOO_LARGE'],
+  ])('returns structured validation errors (%#)', async (body, status, code) => {
+    const response = await post(body);
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code, message: expect.any(String) } });
+  });
+
+  it('binds the requested rank size and rejects out-of-bounds plans', async () => {
+    const response = await post(JSON.stringify({ question: 'Show the top three customers by transaction value.' }));
+    const { result, plannedIntent } = await response.json();
+    expect(result.rows).toHaveLength(3);
+    expect(() => executePlannedQuery(db, { ...plannedIntent, limit: 21 })).toThrow();
   });
 });

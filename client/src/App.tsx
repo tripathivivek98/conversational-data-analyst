@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+﻿import React, { useState, useRef } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
   Tooltip,
+  Legend,
   CartesianGrid,
 } from 'recharts';
 import { Copy, Check, Send, AlertCircle, Database } from 'lucide-react';
@@ -46,18 +47,32 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState('');
   const chartRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const copyText = async (text: string, key: string) => {
-    await navigator.clipboard.writeText(text);
+  const markCopied = (key: string) => {
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
+    setTimeout(() => setCopiedKey((current) => current === key ? null : current), 1800);
+  };
+
+  const copyText = async (text: string, key: string) => {
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(text);
+      markCopied(key);
+    } catch {
+      setCopyError('Clipboard access failed. Check your browser permissions or select and copy the text manually.');
+    }
   };
 
   const copyChartAsImage = async (msgId: string, key: string) => {
     const container = chartRefs.current[msgId];
     const svg = container?.querySelector('svg');
-    if (!svg) return;
+    if (!svg) {
+      setCopyError('The chart is still loading. Try copying it again.');
+      return;
+    }
+    setCopyError('');
 
     const serializer = new XMLSerializer();
     const svgString = serializer.serializeToString(svg);
@@ -75,16 +90,25 @@ export function App() {
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0);
         canvas.toBlob(async (blob) => {
-          if (blob && navigator.clipboard && 'ClipboardItem' in window) {
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          } else {
-            await copyText(svgString, key);
+          if (blob && navigator.clipboard?.write && 'ClipboardItem' in window) {
+            try {
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+              markCopied(key);
+              return;
+            } catch {
+              // Some browsers support text writes but reject image writes.
+            }
           }
-          setCopiedKey(key);
-          setTimeout(() => setCopiedKey(null), 1800);
+          await copyText(svgString, key);
         });
+      } else {
+        void copyText(svgString, key);
       }
       URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      void copyText(svgString, key);
     };
     img.src = url;
   };
@@ -99,7 +123,8 @@ export function App() {
 
     const id = crypto.randomUUID();
     try {
-      const res = await fetch('http://localhost:4000/api/ask', {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:4000'}/api/ask`, {
+        signal: AbortSignal.timeout(15000),
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: textToAsk }),
@@ -120,7 +145,7 @@ export function App() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { id, question: textToAsk, error: 'Cannot reach backend server on port 4000.' },
+        { id, question: textToAsk, error: 'The analytics API did not respond. Check that the server is running and try again.' },
       ]);
     } finally {
       setLoading(false);
@@ -202,7 +227,7 @@ export function App() {
 
                 {/* Bar or Line chart */}
                 {msg.result.chartConfig && msg.result.rows.length > 0 && (
-                  <div>
+                  <div style={{ overflowX: 'auto' }}>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
                       <button
                         type="button"
@@ -226,6 +251,7 @@ export function App() {
                             <XAxis dataKey={msg.result.chartConfig.xKey} />
                             <YAxis />
                             <Tooltip />
+                            <Legend />
                             {msg.result.chartConfig.yKeys.map((key, idx) => (
                               <Line
                                 key={key}
@@ -242,6 +268,7 @@ export function App() {
                             <XAxis dataKey={msg.result.chartConfig.xKey} />
                             <YAxis />
                             <Tooltip />
+                            <Legend />
                             {msg.result.chartConfig.yKeys.map((key, idx) => (
                               <Bar key={key} dataKey={key} fill={idx === 0 ? '#2563eb' : '#16a34a'} />
                             ))}
@@ -254,7 +281,7 @@ export function App() {
 
                 {/* Table + copy data */}
                 {msg.result.rows.length > 0 && (
-                  <div>
+                  <div style={{ overflowX: 'auto' }}>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
                       <button
                         type="button"
@@ -298,9 +325,12 @@ export function App() {
         ))}
       </div>
 
+      {copyError && <p role="alert">{copyError}</p>}
       <form onSubmit={(e) => handleSubmit(e)} style={{ display: 'flex', gap: 10 }}>
         <input
           type="text"
+          aria-label="Banking analytics question"
+          maxLength={300}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask a banking data question..."

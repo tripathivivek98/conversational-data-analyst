@@ -1,4 +1,4 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
 import Database from 'better-sqlite3';
 
 export type VisualizationType = 'text' | 'kpi' | 'table' | 'bar' | 'line';
@@ -45,29 +45,6 @@ export interface QueryResultPayload {
   };
 }
 
-const BANKING_KEYWORDS = [
-  'onboarding',
-  'application',
-  'applications',
-  'segment',
-  'retail',
-  'sme',
-  'branch',
-  'branches',
-  'reject',
-  'rejected',
-  'rejection',
-  'customer',
-  'customers',
-  'transaction',
-  'transactions',
-  'volume',
-  'value',
-  'top',
-  'monthly',
-  'month',
-];
-
 export function validateQuestion(rawQuestion: string): { valid: boolean; reason?: string } {
   const cleaned = rawQuestion.trim();
   if (!cleaned) {
@@ -76,60 +53,49 @@ export function validateQuestion(rawQuestion: string): { valid: boolean; reason?
   if (cleaned.length > 300) {
     return { valid: false, reason: 'Question is too long (maximum 300 characters).' };
   }
-
-  const lower = cleaned.toLowerCase();
-  const hasBankingContext = BANKING_KEYWORDS.some((kw) => lower.includes(kw));
-  if (!hasBankingContext) {
-    return {
-      valid: false,
-      reason:
-        'This assistant answers questions about banking onboarding applications, branches, customer segments (Retail/SME), and transactions.',
-    };
-  }
-
   return { valid: true };
 }
 
-export function planIntent(question: string): QueryIntent {
+const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+export function planIntent(question: string): QueryIntent | null {
   const q = question.toLowerCase();
+  const limitToken = q.match(/\btop\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/)?.[1];
+  const requestedLimit = limitToken === undefined ? undefined : (/^\d+$/.test(limitToken)
+    ? Number(limitToken)
+    : NUMBER_WORDS.indexOf(limitToken) + 1);
+  const limit = requestedLimit === undefined ? undefined : Math.min(Math.max(requestedLimit, 1), 20);
 
-  const limitMatch = q.match(/\btop\s+(\d+)\b/);
-  const parsedLimit = limitMatch ? Math.min(Math.max(Number(limitMatch[1]), 1), 20) : undefined;
-
-  if ((q.includes('monthly') || q.includes('month')) && (q.includes('onboarding') || q.includes('application'))) {
-    return {
-      intent: 'monthly_onboarding_by_segment',
-      dataset: 'onboarding_applications',
-    };
+  // These reports aggregate the entire demo dataset.
+  if (/\b(?:for|during|since|before|after|between|last|this|previous|current|quarterly|weekly|daily|yearly|annual|bottom|lowest|exclude|excluding|only)\b|\b(?:19|20)\d{2}\b/i.test(q)) {
+    return null;
   }
 
-  if (q.includes('reject') || (q.includes('branch') && (q.includes('rate') || q.includes('highest')))) {
-    return {
-      intent: 'branch_rejection_rate',
-      dataset: 'onboarding_applications + branches',
-      limit: parsedLimit ?? 10,
-    };
+  const onboarding = /\b(onboarding|applications?)\b/.test(q);
+  const transactions = /\btransactions?\b/.test(q);
+  const bySegment = /\bsegments?\b/.test(q) || (/\bretail\b/.test(q) && /\bsme\b/.test(q));
+
+  if (onboarding && !transactions && bySegment && /\b(monthly|months?)\b/.test(q) && !/\breject\w*\b/.test(q)) {
+    return { intent: 'monthly_onboarding_by_segment', dataset: 'onboarding_applications' };
   }
 
-  if ((q.includes('retail') && q.includes('sme')) || (q.includes('segment') && q.includes('volume'))) {
-    return {
-      intent: 'onboarding_volume_by_segment',
-      dataset: 'onboarding_applications',
-    };
+  if (!transactions && /\bbranch(?:es)?\b/.test(q) && /\breject\w*\b/.test(q) && /\brates?\b/.test(q) && !/\bmonthly\b/.test(q)) {
+    return { intent: 'branch_rejection_rate', dataset: 'onboarding_applications + branches', limit: limit ?? 10 };
   }
 
-  if (q.includes('top') && (q.includes('customer') || q.includes('transaction') || q.includes('value'))) {
-    return {
-      intent: 'top_customers_by_transaction_value',
-      dataset: 'transactions + customers',
-      limit: parsedLimit ?? 5,
-    };
+  if (onboarding && !transactions && bySegment && !/\b(reject\w*|approved|pending)\b/.test(q)) {
+    return { intent: 'onboarding_volume_by_segment', dataset: 'onboarding_applications' };
   }
 
-  return {
-    intent: 'total_transaction_volume',
-    dataset: 'transactions',
-  };
+  if (transactions && /\btop\b/.test(q) && /\bcustomers?\b/.test(q) && /\b(value|amount|spend)\b/.test(q) && !/\b(retail|sme|branch(?:es)?|monthly)\b/.test(q)) {
+    return { intent: 'top_customers_by_transaction_value', dataset: 'transactions + customers', limit: limit ?? 5 };
+  }
+
+  if (transactions && /^(?:(?:show(?: me)?|what is|give me)\s+)?(?:the\s+)?(?:total|overall)\s+transaction\s+(?:volume|value|count)[?.!]*$/.test(q.trim())) {
+    return { intent: 'total_transaction_volume', dataset: 'transactions' };
+  }
+
+  return null;
 }
 
 export function executePlannedQuery(db: Database.Database, rawIntent: unknown): QueryResultPayload {
@@ -171,9 +137,9 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
             1
           ) AS rejection_rate_pct
         FROM branches b
-        LEFT JOIN onboarding_applications a ON a.branch_id = b.id
+        JOIN onboarding_applications a ON a.branch_id = b.id
         GROUP BY b.id, b.name, b.region
-        ORDER BY rejection_rate_pct DESC, rejected_count DESC
+        ORDER BY rejection_rate_pct DESC, rejected_count DESC, b.name ASC
         LIMIT ?
       `;
       const rows = db.prepare(sql).all(plan.limit) as Array<Record<string, string | number>>;
@@ -206,7 +172,7 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
           SUM(CASE WHEN status = 'Approved' THEN 1 ELSE 0 END) AS approved_count
         FROM onboarding_applications
         GROUP BY segment
-        ORDER BY application_count DESC
+        ORDER BY application_count DESC, segment ASC
       `;
       const rows = db.prepare(sql).all() as Array<Record<string, string | number>>;
       const retail = rows.find((r) => r.segment === 'Retail');
@@ -230,9 +196,9 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
           COUNT(t.id) AS transaction_count,
           ROUND(SUM(t.amount), 2) AS total_transaction_value
         FROM customers c
-        JOIN transactions t ON t.customer_id = c.id
+        JOIN transactions t ON t.customer_id = c.id AND t.currency = 'USD'
         GROUP BY c.id, c.full_name, c.segment
-        ORDER BY total_transaction_value DESC
+        ORDER BY total_transaction_value DESC, c.id ASC
         LIMIT ?
       `;
       const rows = db.prepare(sql).all(plan.limit) as Array<Record<string, string | number>>;
@@ -262,7 +228,7 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
         SELECT
           COUNT(*) AS total_transactions,
           ROUND(COALESCE(SUM(amount), 0), 2) AS total_value
-        FROM transactions
+        FROM transactions WHERE currency = 'USD'
       `;
       const row = db.prepare(sql).get() as { total_transactions: number; total_value: number };
       return {
@@ -273,7 +239,7 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
         kpi: {
           label: 'Total Transaction Value',
           value: `$${row.total_value.toLocaleString()}`,
-          subtext: `${row.total_transactions} completed transactions`,
+          subtext: `${row.total_transactions} USD transactions`,
         },
         columns: ['total_transactions', 'total_value'],
         rows: [row],

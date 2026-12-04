@@ -1,71 +1,78 @@
-import path from 'node:path';
-import express, { Request, Response, NextFunction } from 'express';
+﻿import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import Database from 'better-sqlite3';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import express from 'express';
+import type { ErrorRequestHandler } from 'express';
 import { seedDatabase } from './db/seed';
 import { validateQuestion, planIntent, executePlannedQuery } from './query/queryPlanner';
 
-dotenv.config();
+export function createApp(db: Database.Database, clientOrigin = 'http://localhost:5173') {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(cors({ origin: clientOrigin }));
+  app.use(express.json({ limit: '16kb' }));
 
-const app = express();
-const port = Number(process.env.PORT || 4000);
-const dbPath = process.env.DB_PATH || path.resolve(__dirname, '../data/banking.sqlite');
-const db = seedDatabase(dbPath);
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
 
-app.use(cors());
-app.use(express.json({ limit: '16kb' }));
+  app.post('/api/ask', (req, res) => {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    const validation = validateQuestion(question);
+    const intent = validation.valid ? planIntent(question) : null;
 
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ status: 'ok' });
-});
+    if (!intent) {
+      res.status(400).json({
+        error: {
+          code: validation.valid ? 'UNSUPPORTED_QUESTION' : 'INVALID_QUESTION',
+          message: validation.reason ?? 'Try monthly onboarding by segment, branch rejection rates, onboarding volumes by segment, top customers by transaction value, or total transaction volume.',
+        },
+      });
+      return;
+    }
 
-app.post('/api/ask', (req: Request, res: Response) => {
-  const question = typeof req.body?.question === 'string' ? req.body.question : '';
-  const validation = validateQuestion(question);
+    try {
+      res.json({ question, plannedIntent: intent, result: executePlannedQuery(db, intent) });
+    } catch (error) {
+      console.error('Query execution error:', error);
+      res.status(500).json({
+        error: { code: 'QUERY_EXECUTION_FAILED', message: 'Unable to process your analytics question right now.' },
+      });
+    }
+  });
 
-  if (!validation.valid) {
-    res.status(400).json({
-      error: {
-        code: 'INVALID_QUESTION',
-        message: validation.reason,
-      },
-    });
-    return;
-  }
+  const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
+    if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
+      const tooLarge = error.type === 'entity.too.large';
+      res.status(tooLarge ? 413 : 400).json({
+        error: {
+          code: tooLarge ? 'BODY_TOO_LARGE' : 'INVALID_JSON',
+          message: tooLarge ? 'Request body exceeds 16 KB.' : 'Provide a valid JSON request body.',
+        },
+      });
+      return;
+    }
 
-  try {
-    const intent = planIntent(question);
-    const result = executePlannedQuery(db, intent);
-    res.json({
-      question: question.trim(),
-      plannedIntent: intent,
-      result,
-    });
-  } catch (err) {
-    console.error('Query execution error:', err);
+    console.error('Unhandled server error:', error);
     res.status(500).json({
-      error: {
-        code: 'QUERY_EXECUTION_FAILED',
-        message: 'Unable to process your analytics question right now.',
-      },
+      error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred.' },
     });
-  }
-});
+  };
 
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error('Unhandled server error:', err);
-  res.status(500).json({
-    error: {
-      code: 'INTERNAL_SERVER_ERROR',
-      message: 'An unexpected error occurred.',
-    },
-  });
-});
-
-if (require.main === module) {
-  app.listen(port, () => {
-    console.log(`Conversational Data Analyst API running on http://localhost:${port}`);
-  });
+  app.use(handleError);
+  return app;
 }
 
-export { app };
+if (require.main === module) {
+  dotenv.config();
+  const port = Number(process.env.PORT || 4000);
+  const dbPath = path.resolve(process.env.DB_PATH || 'data/banking.sqlite');
+  seedDatabase(dbPath).close();
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+
+  const server = createApp(db, process.env.CLIENT_ORIGIN).listen(port, '127.0.0.1', () => {
+    console.log(`Conversational Data Analyst API running on http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  });
+}
