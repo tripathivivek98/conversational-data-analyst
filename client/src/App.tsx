@@ -163,7 +163,7 @@ export function App() {
       <header style={{ marginBottom: 20 }}>
         <h1 style={{ margin: 0, fontSize: 24 }}>Conversational Data Analyst</h1>
         <p style={{ margin: '6px 0 0', color: '#4b5563' }}>
-          Ask questions about banking onboarding applications, branches, segments, and transactions.
+          Ask about onboarding, branches, customers, or transactions in English, Hindi, or Hinglish.
         </p>
       </header>
 

@@ -40,6 +40,12 @@ Short prompts such as **highest rejection rate**, **top five customers**, **tota
 
 The chat shows the selected dataset with each response. Copy the summary as text, the rows as JSON, or the chart as PNG. The chart falls back to SVG markup when image clipboard writes fail. Clipboard access depends on browser permissions and a secure context such as localhost.
 
+## Language support
+
+Ask questions in English, Hindi (Devanagari), or supported Hinglish phrasing. For example, try **सबसे अधिक अस्वीकृति दर**, **टॉप ३ ग्राहक**, **कुल लेन-देन की राशि बताओ**, **ग्राहकों की सूची दिखाएं**, or **kul transaction batao**.
+
+The backend normalizes banking vocabulary and Devanagari digits locally before selecting a report. It recognizes common phrasing for the supported reports. Answers, column labels, and suggested questions are displayed in English.
+
 ## Architecture and assumptions
 
 - `client/src/App.tsx` manages the chat and renders summaries, tables, KPI cards and Recharts bar or line charts from the API response.
@@ -62,4 +68,16 @@ For production, add authentication, branch-level authorization, privacy controls
 
 ## AI disclosure
 
-OpenAI Codex reviewed and modified the existing project. It helped refine the mock planner, SQLite access, API error handling, clipboard handling, tests and documentation. The React/Express split, SQLite schema, Recharts and fixed SQL templates were already present when this review began. The candidate should add their personally made architecture and implementation decisions and disclose any other AI tools they actually used.
+I used OpenAI Codex and Google Gemini as AI development tools for this project.
+
+I made the architectural decisions and defined the application structure, configured Git, designed the user interface, and chose the short questions and the natural language processing the app should support.
+
+## Automated test example
+
+The test for `top five customers` sends the short prompt to the API against seeded SQLite data. It checks that the API selects the transaction-value ranking report, returns five rows, and ranks Zenith Logistics Pvt Ltd first.
+
+Run this test from the `server` directory:
+
+```powershell
+npm test -- -t "top five customers\u201d"
+```

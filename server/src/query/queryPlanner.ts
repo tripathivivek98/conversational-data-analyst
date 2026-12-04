@@ -1,4 +1,5 @@
-﻿import { z } from 'zod';
+﻿import { normalizeQuestion } from './questionLanguage';
+import { z } from 'zod';
 import Database from 'better-sqlite3';
 
 export type VisualizationType = 'text' | 'kpi' | 'table' | 'bar' | 'line';
@@ -63,7 +64,7 @@ export function validateQuestion(rawQuestion: string): { valid: boolean; reason?
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
 export function planIntent(question: string): QueryIntent | null {
-  const q = question.toLowerCase().trim().replace(/\s+/g, ' ').replace(/[?.!]+$/, '');
+  const q = normalizeQuestion(question);
   const limitToken = q.match(/\btop\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/)?.[1];
   const requestedLimit = limitToken === undefined ? undefined : (/^\d+$/.test(limitToken)
     ? Number(limitToken)
@@ -100,7 +101,7 @@ export function planIntent(question: string): QueryIntent | null {
     return { intent: 'total_transaction_volume', dataset: 'transactions' };
   }
 
-  if (/^(?:(?:show(?: me)?|list|display) (?:all |the )?)?customers?$/.test(q) || /^customer (?:list|directory)$/.test(q)) {
+  if (/^(?:(?:show(?: me)?|list|display) )?(?:all |the )?customers?(?: list)?$/.test(q) || /^customer (?:list|directory)$/.test(q)) {
     return { intent: 'customer_directory', dataset: 'customers + branches' };
   }
 
@@ -108,7 +109,7 @@ export function planIntent(question: string): QueryIntent | null {
 }
 
 export function suggestQuestion(question: string): string {
-  const q = question.toLowerCase();
+  const q = normalizeQuestion(question);
 
   if (/\b(?:reject\w*|branches?)\b/.test(q)) return 'Which branches have the highest rejection rate?';
   if (/\b(?:transactions?|payments?|spend)\b/.test(q)) {
