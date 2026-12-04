@@ -34,6 +34,9 @@ Open http://localhost:5173. SQLite is seeded automatically at server startup. Yo
 | Compare retail and SME onboarding volumes. | Onboarding applications | Retail 8, SME 7 |
 | Show the top five customers by transaction value. | Transactions and customers | Zenith Logistics Pvt Ltd leads at USD 149,000 |
 | What is the total transaction volume? | Transactions | 11 transactions worth USD 407,300 |
+| Show customers. | Customers and branches | A directory listing up to 100 customers by name |
+
+Short prompts such as **highest rejection rate**, **top five customers**, **total transaction**, and **show customers** select the same reports as the full questions. Customer rankings default to total USD transaction value. For an unsupported prompt, the chat offers a clickable example based on the topic it recognizes.
 
 The chat shows the selected dataset with each response. Copy the summary as text, the rows as JSON, or the chart as PNG. The chart falls back to SVG markup when image clipboard writes fail. Clipboard access depends on browser permissions and a secure context such as localhost.
 
@@ -41,13 +44,13 @@ The chat shows the selected dataset with each response. Copy the summary as text
 
 - `client/src/App.tsx` manages the chat and renders summaries, tables, KPI cards and Recharts bar or line charts from the API response.
 - `server/src/index.ts` accepts `POST /api/ask` with a JSON `question` string of up to 300 characters. Success responses contain the question, selected intent and result. Errors return a structured code and message.
-- `server/src/query/queryPlanner.ts` maps supported phrasing to one of five intents. A Zod discriminated union validates the intent and bounds ranked report sizes to 1–20. Only fixed SELECT templates execute, with ranking limits bound as SQL parameters. The API opens SQLite read-only after seeding.
+- `server/src/query/queryPlanner.ts` maps supported phrasing to one of six intents. A Zod discriminated union validates the intent and bounds ranked report sizes to 1–20. Only fixed SELECT templates execute, with ranking limits bound as SQL parameters. The API opens SQLite read-only after seeding.
 - `server/src/db/` defines and seeds four related tables. The fictional sample contains 4 branches, 10 customers, 15 onboarding applications and 11 transactions. Seed inserts run in one transaction.
 - Reports aggregate the available sample period. Onboarding volumes count applications, including repeat submissions. The rejection rate divides rejected applications by all submitted applications, including pending ones. Branches with zero applications are omitted. Transaction reports aggregate USD records.
 
 ## Verify
 
-- From `server`, run `npm test` for HTTP integration tests using in-memory SQLite. They verify the five reports, ranked result size, plan bounds and invalid requests.
+- From `server`, run `npm test` for HTTP integration tests using in-memory SQLite. They verify the six reports and suggested questions, ranked result size, plan bounds and invalid requests.
 - From `server`, run `npm run build` followed by `npm start` to use the compiled API.
 - From `client`, run `npm run lint` and `npm run build`. Use `npm run preview -- --port 5173` to serve the built frontend locally on the configured origin.
 

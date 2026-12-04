@@ -33,6 +33,7 @@ interface ChatMessage {
   question: string;
   result?: QueryResultPayload;
   error?: string;
+  suggestedQuestion?: string;
 }
 
 const SAMPLE_QUESTIONS = [
@@ -134,7 +135,12 @@ export function App() {
       if (!res.ok) {
         setMessages((prev) => [
           ...prev,
-          { id, question: textToAsk, error: data?.error?.message || 'Request failed.' },
+          {
+            id,
+            question: textToAsk,
+            error: data?.error?.message || 'Request failed.',
+            suggestedQuestion: data?.error?.suggestedQuestion,
+          },
         ]);
       } else {
         setMessages((prev) => [
@@ -192,7 +198,17 @@ export function App() {
             {msg.error ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c' }}>
                 <AlertCircle size={18} />
-                <span>{msg.error}</span>
+                <div>
+                  <div role="alert">{msg.error}</div>
+                  {msg.suggestedQuestion && (
+                    <div>
+                      Try asking{' '}
+                      <button type="button" disabled={loading} onClick={(event) => handleSubmit(event, msg.suggestedQuestion)}>
+                        {msg.suggestedQuestion}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : msg.result ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

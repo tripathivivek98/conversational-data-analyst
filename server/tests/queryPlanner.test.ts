@@ -34,6 +34,11 @@ describe('Banking analytics API', () => {
     ['Which branches have the highest rejection rate?', 'branch_rejection_rate', { branch: 'Park Street', rejected_count: 3, rejection_rate_pct: 75 }],
     ['Compare retail and SME onboarding volumes.', 'onboarding_volume_by_segment', { segment: 'Retail', application_count: 8 }],
     ['Show the top five customers by transaction value.', 'top_customers_by_transaction_value', { customer: 'Zenith Logistics Pvt Ltd', total_transaction_value: 149000 }],
+    ['highest rejection rate', 'branch_rejection_rate', { branch: 'Park Street', rejection_rate_pct: 75 }],
+    ['top five customers', 'top_customers_by_transaction_value', { customer: 'Zenith Logistics Pvt Ltd' }],
+    ['total transaction', 'total_transaction_volume', { total_transactions: 11 }],
+    ['How many transactions are there?', 'total_transaction_volume', { total_transactions: 11 }],
+    ['SHOW  CUSTOMERS!', 'customer_directory', { customer: 'Aarav Mehta', segment: 'Retail', branch: 'Connaught Place' }],
     ['What is the total transaction volume?', 'total_transaction_volume', { total_transactions: 11, total_value: 407300 }],
   ])('answers “%s” using the seeded data', async (question, intent, expectedRow) => {
     const response = await post(JSON.stringify({ question }));
@@ -56,6 +61,20 @@ describe('Banking analytics API', () => {
     const response = await post(body);
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code, message: expect.any(String) } });
+  });
+
+  it.each([
+    ['How many customers signed up last quarter?', 'Show customers.'],
+    ['Transactions by weekday', 'What is the total transaction volume?'],
+    ['Rejection rate last month', 'Which branches have the highest rejection rate?'],
+    ['Weather forecast', 'Show monthly onboarding applications by customer segment.'],
+  ])('offers a usable suggestion for "%s"', async (question, suggestion) => {
+    const response = await post(JSON.stringify({ question }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'UNSUPPORTED_QUESTION', suggestedQuestion: suggestion },
+    });
+    expect((await post(JSON.stringify({ question: suggestion }))).status).toBe(200);
   });
 
   it('binds the requested rank size and rejects out-of-bounds plans', async () => {

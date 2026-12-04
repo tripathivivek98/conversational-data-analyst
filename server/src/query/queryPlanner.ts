@@ -23,6 +23,10 @@ export const QueryIntentSchema = z.discriminatedUnion('intent', [
     limit: z.number().int().min(1).max(20).default(5),
   }),
   z.object({
+    intent: z.literal('customer_directory'),
+    dataset: z.literal('customers + branches'),
+  }),
+  z.object({
     intent: z.literal('total_transaction_volume'),
     dataset: z.literal('transactions'),
   }),
@@ -59,7 +63,7 @@ export function validateQuestion(rawQuestion: string): { valid: boolean; reason?
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
 export function planIntent(question: string): QueryIntent | null {
-  const q = question.toLowerCase();
+  const q = question.toLowerCase().trim().replace(/\s+/g, ' ').replace(/[?.!]+$/, '');
   const limitToken = q.match(/\btop\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/)?.[1];
   const requestedLimit = limitToken === undefined ? undefined : (/^\d+$/.test(limitToken)
     ? Number(limitToken)
@@ -79,7 +83,7 @@ export function planIntent(question: string): QueryIntent | null {
     return { intent: 'monthly_onboarding_by_segment', dataset: 'onboarding_applications' };
   }
 
-  if (!transactions && /\bbranch(?:es)?\b/.test(q) && /\breject\w*\b/.test(q) && /\brates?\b/.test(q) && !/\bmonthly\b/.test(q)) {
+  if (!transactions && (/\bbranch(?:es)?\b/.test(q) || /^(?:(?:show(?: me)?|what is) (?:the )?)?(?:highest |top )?rejection rates?$/.test(q)) && /\breject\w*\b/.test(q) && /\brates?\b/.test(q) && !/\bmonthly\b/.test(q)) {
     return { intent: 'branch_rejection_rate', dataset: 'onboarding_applications + branches', limit: limit ?? 10 };
   }
 
@@ -87,15 +91,38 @@ export function planIntent(question: string): QueryIntent | null {
     return { intent: 'onboarding_volume_by_segment', dataset: 'onboarding_applications' };
   }
 
-  if (transactions && /\btop\b/.test(q) && /\bcustomers?\b/.test(q) && /\b(value|amount|spend)\b/.test(q) && !/\b(retail|sme|branch(?:es)?|monthly)\b/.test(q)) {
+  const rankedCustomers = /^(?:(?:show(?: me)?|list) (?:the )?)?top (?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten) )?customers$/.test(q);
+  if (rankedCustomers || (transactions && /\btop\b/.test(q) && /\bcustomers?\b/.test(q) && /\b(value|amount|spend)\b/.test(q) && !/\b(retail|sme|branch(?:es)?|monthly)\b/.test(q))) {
     return { intent: 'top_customers_by_transaction_value', dataset: 'transactions + customers', limit: limit ?? 5 };
   }
 
-  if (transactions && /^(?:(?:show(?: me)?|what is|give me)\s+)?(?:the\s+)?(?:total|overall)\s+transaction\s+(?:volume|value|count)[?.!]*$/.test(q.trim())) {
+  if (/^how many transactions(?: are there| were there)?$/.test(q) || (transactions && /^(?:(?:show(?: me)?|what is|give me)\s+)?(?:the\s+)?(?:total|overall)\s+transactions?(?:\s+(?:volume|value|count))?$/.test(q))) {
     return { intent: 'total_transaction_volume', dataset: 'transactions' };
   }
 
+  if (/^(?:(?:show(?: me)?|list|display) (?:all |the )?)?customers?$/.test(q) || /^customer (?:list|directory)$/.test(q)) {
+    return { intent: 'customer_directory', dataset: 'customers + branches' };
+  }
+
   return null;
+}
+
+export function suggestQuestion(question: string): string {
+  const q = question.toLowerCase();
+
+  if (/\b(?:reject\w*|branches?)\b/.test(q)) return 'Which branches have the highest rejection rate?';
+  if (/\b(?:transactions?|payments?|spend)\b/.test(q)) {
+    return /\b(?:top|rank\w*|customers?)\b/.test(q)
+      ? 'Show the top five customers by transaction value.'
+      : 'What is the total transaction volume?';
+  }
+  if (/\b(?:onboarding|applications?|retail|sme|segments?)\b/.test(q)) {
+    return /\b(?:compare|retail|sme)\b/.test(q)
+      ? 'Compare retail and SME onboarding volumes.'
+      : 'Show monthly onboarding applications by customer segment.';
+  }
+  if (/\bcustomers?\b/.test(q)) return 'Show customers.';
+  return 'Show monthly onboarding applications by customer segment.';
 }
 
 export function executePlannedQuery(db: Database.Database, rawIntent: unknown): QueryResultPayload {
@@ -220,6 +247,25 @@ export function executePlannedQuery(db: Database.Database, rawIntent: unknown): 
         columns: ['customer', 'segment', 'transaction_count', 'total_transaction_value'],
         rows,
         chartConfig: { type: 'bar', xKey: 'customer', yKeys: ['total_transaction_value'] },
+      };
+    }
+
+    case 'customer_directory': {
+      const sql = `
+        SELECT c.full_name AS customer, c.segment, b.name AS branch
+        FROM customers c
+        JOIN branches b ON b.id = c.branch_id
+        ORDER BY c.full_name ASC, c.id ASC
+        LIMIT 100
+      `;
+      const rows = db.prepare(sql).all() as QueryResultPayload['rows'];
+      return {
+        intent: plan.intent,
+        datasetUsed: plan.dataset,
+        summary: rows.length === 100 ? 'Showing the first 100 customers by name.' : `Showing ${rows.length} customers.`,
+        visualizations: ['text', 'table'],
+        columns: ['customer', 'segment', 'branch'],
+        rows,
       };
     }
 

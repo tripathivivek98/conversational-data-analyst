@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { ErrorRequestHandler } from 'express';
 import { seedDatabase } from './db/seed';
-import { validateQuestion, planIntent, executePlannedQuery } from './query/queryPlanner';
+import { validateQuestion, planIntent, executePlannedQuery, suggestQuestion } from './query/queryPlanner';
 
 export function createApp(db: Database.Database, clientOrigin = 'http://localhost:5173') {
   const app = express();
@@ -27,7 +27,8 @@ export function createApp(db: Database.Database, clientOrigin = 'http://localhos
       res.status(400).json({
         error: {
           code: validation.valid ? 'UNSUPPORTED_QUESTION' : 'INVALID_QUESTION',
-          message: validation.reason ?? 'Try monthly onboarding by segment, branch rejection rates, onboarding volumes by segment, top customers by transaction value, or total transaction volume.',
+          message: validation.reason ?? 'I couldn’t identify a supported report for that question.',
+          ...(validation.valid && { suggestedQuestion: suggestQuestion(question) }),
         },
       });
       return;
